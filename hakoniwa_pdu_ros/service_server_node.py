@@ -7,8 +7,9 @@ from typing import Any
 
 import rclpy
 from rclpy.callback_groups import ReentrantCallbackGroup
-from rclpy.executors import MultiThreadedExecutor
+from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
+from rclpy.signals import SignalHandlerOptions
 from rclpy.task import Future as RclpyFuture
 
 from hakoniwa_pdu_ros.env_setup import configure_import_paths
@@ -28,6 +29,7 @@ from hakoniwa_pdu_ros.service_config_generator import (
     generate_service_configs,
     resolve_shm_services,
 )
+from hakoniwa_pdu_ros.shutdown import shutdown_requested
 from hakoniwa_pdu_ros.type_mapper import copy_matching_fields, import_ros_service_class
 
 
@@ -230,28 +232,31 @@ def run(
         endpoint_config = None
         resolved_services = resolve_shm_services(config, service_config)
 
-    rclpy.init()
-    node: HakoniwaRosServiceServerNode | None = None
-    executor: MultiThreadedExecutor | None = None
-    try:
-        node = HakoniwaRosServiceServerNode(
-            config,
-            service_config,
-            endpoint_config,
-            library,
-            resolved_services,
-        )
-        executor = MultiThreadedExecutor()
-        executor.add_node(node)
-        _spin_service_executor(executor)
-    finally:
-        if executor is not None and node is not None:
-            executor.remove_node(node)
-        if node is not None:
-            node.destroy_node()
-        if executor is not None:
-            executor.shutdown(timeout_sec=5.0)
-        rclpy.try_shutdown()
+    with shutdown_requested() as stopping:
+        rclpy.init(signal_handler_options=SignalHandlerOptions.SIGTERM)
+        node: HakoniwaRosServiceServerNode | None = None
+        executor: MultiThreadedExecutor | None = None
+        try:
+            node = HakoniwaRosServiceServerNode(
+                config,
+                service_config,
+                endpoint_config,
+                library,
+                resolved_services,
+            )
+            executor = MultiThreadedExecutor()
+            executor.add_node(node)
+            _spin_service_executor(executor, stopping)
+        except ExternalShutdownException:
+            pass
+        finally:
+            if executor is not None and node is not None:
+                executor.remove_node(node)
+            if node is not None:
+                node.destroy_node()
+            if executor is not None:
+                executor.shutdown(timeout_sec=5.0)
+            rclpy.try_shutdown()
 
 
 def main() -> None:
@@ -328,11 +333,13 @@ def _copy_service_fields(
         ) from error
 
 
-def _spin_service_executor(executor: MultiThreadedExecutor) -> None:
+def _spin_service_executor(executor: MultiThreadedExecutor, stopping=None) -> None:
     """Keep the bridge alive when an individual Service call is rejected."""
-    while rclpy.ok():
+    while rclpy.ok() and (stopping is None or not stopping()):
         try:
-            executor.spin()
-            return
+            if stopping is None:
+                executor.spin()
+                return
+            executor.spin_once(timeout_sec=0.1)
         except ServiceCallRejected:
             continue

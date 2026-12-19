@@ -14,6 +14,7 @@ from hakoniwa_pdu_ros.qos import (
     make_incompatible_qos_callback,
     to_rclpy_qos_profile,
 )
+from hakoniwa_pdu_ros.shutdown import shutdown_requested
 from hakoniwa_pdu_ros.type_mapper import (
     import_ros_msg_class,
     pdu_bytes_to_ros_msg,
@@ -108,28 +109,25 @@ def run(config_path: str | None = None) -> None:
     if config_path:
         validate_zenoh_io_for_config(config_path)
 
-    # Keep Python's SIGINT handler so Ctrl+C becomes KeyboardInterrupt and this
-    # bridge owns teardown ordering: Endpoint dispatch -> ROS node -> ROS context.
-    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
-    node = None
-    executor = None
-    try:
-        config = load_config(config_path) if config_path else None
-        node = HakoniwaRosBridgeNode(config)
-        executor = SingleThreadedExecutor()
-        executor.add_node(node)
-        # A finite wait lets Python process KeyboardInterrupt while keeping the
-        # ROS context alive until endpoint dispatch has been stopped.
-        while rclpy.ok():
-            executor.spin_once(timeout_sec=0.1)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        if executor is not None and node is not None:
-            executor.remove_node(node)
-        if node is not None:
-            node.destroy_node()
-        if executor is not None:
-            executor.shutdown()
-        if rclpy.ok():
-            rclpy.shutdown()
+    with shutdown_requested() as stopping:
+        rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+        node = None
+        executor = None
+        try:
+            config = load_config(config_path) if config_path else None
+            node = HakoniwaRosBridgeNode(config)
+            executor = SingleThreadedExecutor()
+            executor.add_node(node)
+            while rclpy.ok() and not stopping():
+                executor.spin_once(timeout_sec=0.1)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if executor is not None and node is not None:
+                executor.remove_node(node)
+            if node is not None:
+                node.destroy_node()
+            if executor is not None:
+                executor.shutdown()
+            if rclpy.ok():
+                rclpy.shutdown()

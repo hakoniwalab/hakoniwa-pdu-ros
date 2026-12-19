@@ -39,6 +39,8 @@ class _Logger:
 
 def test_subscription_uses_resolved_qos_and_diagnostic_callback(monkeypatch) -> None:
     rclpy = types.ModuleType("rclpy")
+    monkeypatch.setitem(sys.modules, "rclpy.executors", types.SimpleNamespace(SingleThreadedExecutor=object))
+    monkeypatch.setitem(sys.modules, "rclpy.signals", types.SimpleNamespace(SignalHandlerOptions=object))
     rclpy_event_handler = types.ModuleType("rclpy.event_handler")
     rclpy_event_handler.SubscriptionEventCallbacks = _SubscriptionEventCallbacks
     rclpy_node = types.ModuleType("rclpy.node")
@@ -140,6 +142,8 @@ def test_subscription_uses_resolved_qos_and_diagnostic_callback(monkeypatch) -> 
 
 def test_subscription_works_without_event_callbacks_on_humble(monkeypatch) -> None:
     rclpy = types.ModuleType("rclpy")
+    monkeypatch.setitem(sys.modules, "rclpy.executors", types.SimpleNamespace(SingleThreadedExecutor=object))
+    monkeypatch.setitem(sys.modules, "rclpy.signals", types.SimpleNamespace(SignalHandlerOptions=object))
     rclpy_node = types.ModuleType("rclpy.node")
     rclpy_node.Node = object
     rclpy_qos = types.ModuleType("rclpy.qos")
